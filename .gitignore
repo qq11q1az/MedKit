@@ -1,0 +1,8 @@
+# 本地临时/备份目录不进库
+_work/
+_backup_20261218/
+_backup_v9_assets_20261223/
+.workbuddy/
+图标-V8/
+android-app/build/
+_keys/
