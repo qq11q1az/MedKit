@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.yinzi.medbox"
-    android:versionCode="108"
-    android:versionName="V10.8">
+    package="com.yinzi.medbox.g7"
+    android:versionCode="114"
+    android:versionName="11.0">
 
     <uses-permission android:name="android.permission.INTERNET" />
 

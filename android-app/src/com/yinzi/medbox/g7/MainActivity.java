@@ -1,4 +1,4 @@
-package com.yinzi.medbox;
+package com.yinzi.medbox.g7;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -25,7 +25,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 医疗百宝箱 V8.0 安卓壳：
+ * 医疗百宝箱 G7 安卓壳：
  * 用 https://appassets.androidplatform.net 作为虚拟源，shouldInterceptRequest 从 assets/www 读网页资源。
  * 这样 localStorage / IndexedDB / fetch 都按标准 https 源工作，无需本地端口或网络服务。
  */
@@ -58,18 +58,10 @@ public class MainActivity extends Activity {
         MIME.put("mp3", "audio/mpeg");
         MIME.put("mp4", "video/mp4");
         MIME.put("wasm", "application/wasm");
+        MIME.put("docx","application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        MIME.put("csv","text/csv");
         MIME.put("doc", "application/msword");
     }
-
-    /* 拦截 <a download> 的 blob: 下载（WebView 原生不支持），转交 AndroidBridge.saveFile 走系统保存对话框 */
-    private static final String DL_HOOK =
-        "(function(){if(window.__mbDlHook)return;window.__mbDlHook=1;" +
-        "var oc=HTMLAnchorElement.prototype.click;" +
-        "HTMLAnchorElement.prototype.click=function(){" +
-        "try{if(this.download&&this.href&&this.href.indexOf('blob:')===0&&window.AndroidBridge&&window.AndroidBridge.saveFile){" +
-        "var nm=this.download;" +
-        "fetch(this.href).then(function(r){return r.text()}).then(function(t){window.AndroidBridge.saveFile(nm,t)}).catch(function(){});return}}catch(e){}" +
-        "return oc.apply(this,arguments)};})();";
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -86,8 +78,8 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setAllowFileAccess(true);
-        s.setAllowContentAccess(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
         s.setLoadsImagesAutomatically(true);
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
@@ -110,19 +102,14 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
-                if (u != null && HOST.equals(u.getHost())) return false;
+                if (u != null && HOST.equals(u.getHost()) && "https".equals(u.getScheme())) return false;
+                if (u == null || !"https".equals(u.getScheme()) || !request.isForMainFrame()) return true;
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, u));
                 } catch (Throwable ignored) { }
                 return true;
             }
 
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                if (url != null && url.startsWith("https://" + HOST)) {
-                    view.evaluateJavascript(DL_HOOK, null);
-                }
-            }
         });
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -146,9 +133,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
         setContentView(web);
 
-        if (savedInstanceState != null) {
-            web.restoreState(savedInstanceState);
-        } else {
+        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
             web.loadUrl(START_URL);
         }
     }
@@ -183,19 +168,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void saveFile(String name, String content) {
             if (name == null || name.isEmpty()) name = "导出.txt";
-            pendingSaveData = content == null ? "" : content;
+            if (content == null) return;
             final String fname = name;
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
                     try {
+                        if (pendingSaveData != null || web == null || !web.getUrl().startsWith(START_URL)) return;
+                        pendingSaveData = content;
                         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                         i.addCategory(Intent.CATEGORY_OPENABLE);
                         i.setType(mimeOf(fname));
                         i.putExtra(Intent.EXTRA_TITLE, fname);
                         startActivityForResult(i, REQ_SAVE);
                     } catch (Throwable t) {
-                        Toast.makeText(MainActivity.this, "无法打开保存对话框", Toast.LENGTH_SHORT).show();
+                        pendingSaveData=null; Toast.makeText(MainActivity.this, "无法打开保存对话框", Toast.LENGTH_SHORT).show();
                     }
                 }
             });
@@ -219,7 +206,8 @@ public class MainActivity extends Activity {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 try (OutputStream os = getContentResolver().openOutputStream(data.getData())) {
                     if (os != null) {
-                        os.write((pendingSaveData == null ? "" : pendingSaveData).getBytes(StandardCharsets.UTF_8));
+                        if(pendingSaveData==null) throw new IllegalStateException();
+                        os.write(android.util.Base64.decode(pendingSaveData,android.util.Base64.DEFAULT));
                         os.flush();
                         Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
                     }
@@ -238,29 +226,9 @@ public class MainActivity extends Activity {
     private static final String BACK_JS =
         "(function(){try{return !!(window.__mbBack&&window.__mbBack())}catch(e){return false}})()";
 
-    @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (event != null && event.getAction() == KeyEvent.ACTION_UP) {
-                return true;
-            }
-            if (web != null) {
-                try {
-                    web.evaluateJavascript(BACK_JS, new ValueCallback<String>() {
-                        @Override
-                        public void onReceiveValue(String value) {
-                            if (!"true".equals(value)) {
-                                finish();
-                            }
-                        }
-                    });
-                    return true;
-                } catch (Throwable ignored) {
-                }
-            }
-            return super.onKeyDown(keyCode, event);
-        }
-        return super.onKeyDown(keyCode, event);
+    @Override public void onBackPressed() {
+        if(web==null){finish();return;}
+        web.evaluateJavascript(BACK_JS, new ValueCallback<String>() { public void onReceiveValue(String value) { if(!"true".equals(value)) finish(); } });
     }
 
     @Override
